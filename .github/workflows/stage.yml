@@ -1,0 +1,61 @@
+name: Verify and stage VisionLab model assets
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  stage:
+    if: github.repository == 'hgst111/visionlab-course-models' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        index: [0, 1, 2, 3]
+    env:
+      INDEX: ${{ matrix.index }}
+    steps:
+      - name: Read pinned original and verify each part
+        shell: python
+        run: |
+          import hashlib,json,os,subprocess
+          from pathlib import Path
+          data=[{'url': 'https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt', 'sha256': '7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69', 'parts': [{'file': 'sam_video-sam2.1_hiera_tiny.pt', 'bytes': 156008466, 'sha256': '7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69'}]}, {'url': 'https://huggingface.co/Salesforce/blip-vqa-base/resolve/787b3d35d57e49572baabd22884b3d5a05acf072/model.safetensors', 'sha256': '33786eed34def0c95fa948128cb4386be9b9219aa2c2e25f1c9c744692121bb7', 'parts': [{'file': 'vqa-model.safetensors', 'bytes': 1538800584, 'sha256': '33786eed34def0c95fa948128cb4386be9b9219aa2c2e25f1c9c744692121bb7'}]}, {'url': 'https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct/resolve/ebb281ec70b05090aa6165b016eac8ec08e71b17/model-00001-of-00002.safetensors', 'sha256': '30a01a0556622645a3cce87b655bbbbbc1f170c196099f1b666c93202c3339a9', 'parts': [{'file': 'vlm-model-00001-of-00002.safetensors.001', 'bytes': 1750000000, 'sha256': '2ab5e7b5bffcb8168be4abbce236e3e06d0a6179d56cc33143702f23c7529123'}, {'file': 'vlm-model-00001-of-00002.safetensors.002', 'bytes': 1750000000, 'sha256': '30ff59952c5f22f6ee822d024427ab6e95dca0ffe4953450db56e474255ec4aa'}, {'file': 'vlm-model-00001-of-00002.safetensors.003', 'bytes': 1467229296, 'sha256': '3e34ca4120d8c0230311f9d61fad82fb7fba17e4d2fee5ac0afe2c6f9ee594bb'}]}, {'url': 'https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct/resolve/ebb281ec70b05090aa6165b016eac8ec08e71b17/model-00002-of-00002.safetensors', 'sha256': '046296a2a387efb43b0c997d5833c789604d168834f6e0d3064bf7bb13d002a6', 'parts': [{'file': 'vlm-model-00002-of-00002.safetensors.001', 'bytes': 1750000000, 'sha256': '06176b4e9153be7d3f555072a632411fe550653a7d81461caa81f805c8ec2fba'}, {'file': 'vlm-model-00002-of-00002.safetensors.002', 'bytes': 1750000000, 'sha256': 'cbcd796d894288489640112746030f17d2bcb1af7e50bd17a02c319b41ff201b'}, {'file': 'vlm-model-00002-of-00002.safetensors.003', 'bytes': 408490048, 'sha256': '22c12939aad5f30a4625402a00a402ef61b0e8de5c8e94a7c3b6304cdd9dde52'}]}]
+          a=data[int(os.environ['INDEX'])]
+          subprocess.run(['curl','-fLsS','--retry','4','--retry-all-errors','--max-time','600','-o','model',a['url']],check=True)
+          def sha(p):
+              with open(p,'rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+          assert sha('model')==a['sha256'], 'original model hash mismatch'
+          with open('model','rb') as stream:
+              for part in a['parts']:
+                  p=Path(part['file'])
+                  remaining=part['bytes']
+                  with p.open('wb') as dest:
+                      while remaining:
+                          chunk=stream.read(min(remaining,4*1024*1024))
+                          if not chunk:raise EOFError()
+                          dest.write(chunk)
+                          remaining-=len(chunk)
+                  assert sha(p)==part['sha256'], 'part hash mismatch'
+                  print('Verified',p,part['sha256'])
+              assert not stream.read(1)
+      - name: Stage verified files on the designated draft only
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import os,json,subprocess,time
+          data=[{'url': 'https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt', 'sha256': '7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69', 'parts': [{'file': 'sam_video-sam2.1_hiera_tiny.pt', 'bytes': 156008466, 'sha256': '7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69'}]}, {'url': 'https://huggingface.co/Salesforce/blip-vqa-base/resolve/787b3d35d57e49572baabd22884b3d5a05acf072/model.safetensors', 'sha256': '33786eed34def0c95fa948128cb4386be9b9219aa2c2e25f1c9c744692121bb7', 'parts': [{'file': 'vqa-model.safetensors', 'bytes': 1538800584, 'sha256': '33786eed34def0c95fa948128cb4386be9b9219aa2c2e25f1c9c744692121bb7'}]}, {'url': 'https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct/resolve/ebb281ec70b05090aa6165b016eac8ec08e71b17/model-00001-of-00002.safetensors', 'sha256': '30a01a0556622645a3cce87b655bbbbbc1f170c196099f1b666c93202c3339a9', 'parts': [{'file': 'vlm-model-00001-of-00002.safetensors.001', 'bytes': 1750000000, 'sha256': '2ab5e7b5bffcb8168be4abbce236e3e06d0a6179d56cc33143702f23c7529123'}, {'file': 'vlm-model-00001-of-00002.safetensors.002', 'bytes': 1750000000, 'sha256': '30ff59952c5f22f6ee822d024427ab6e95dca0ffe4953450db56e474255ec4aa'}, {'file': 'vlm-model-00001-of-00002.safetensors.003', 'bytes': 1467229296, 'sha256': '3e34ca4120d8c0230311f9d61fad82fb7fba17e4d2fee5ac0afe2c6f9ee594bb'}]}, {'url': 'https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct/resolve/ebb281ec70b05090aa6165b016eac8ec08e71b17/model-00002-of-00002.safetensors', 'sha256': '046296a2a387efb43b0c997d5833c789604d168834f6e0d3064bf7bb13d002a6', 'parts': [{'file': 'vlm-model-00002-of-00002.safetensors.001', 'bytes': 1750000000, 'sha256': '06176b4e9153be7d3f555072a632411fe550653a7d81461caa81f805c8ec2fba'}, {'file': 'vlm-model-00002-of-00002.safetensors.002', 'bytes': 1750000000, 'sha256': 'cbcd796d894288489640112746030f17d2bcb1af7e50bd17a02c319b41ff201b'}, {'file': 'vlm-model-00002-of-00002.safetensors.003', 'bytes': 408490048, 'sha256': '22c12939aad5f30a4625402a00a402ef61b0e8de5c8e94a7c3b6304cdd9dde52'}]}]
+          repo='hgst111/visionlab-course-models'
+          route=f'repos/{repo}/releases/505026213'
+          for part in data[int(os.environ['INDEX'])]['parts']:
+              for trial in range(4):
+                  info=json.loads(subprocess.check_output(['gh','api',route]))
+                  assert info['draft'] and info['tag_name']=='visionlab-v1'
+                  old=next((a for a in info['assets'] if a['name']==part['file']),None)
+                  if old:
+                      assert old['digest']=='sha256:'+part['sha256'] and old['size']==part['bytes']
+                      print('Confirmed',part['file'])
+                      break
+                  subprocess.run(['gh','release','upload','visionlab-v1','--repo',repo,part['file']])
+                  time.sleep(3)
+              else: raise RuntimeError(part['file'])
